@@ -93,34 +93,106 @@
 - ❌ FAIL: 14 проверок
 - ⚠️ WARN: 60 проверок
 
+**Вывод команды:**
+```bash
+$ kubectl logs job/kube-bench | tail -20
+
+== Summary master ==
+36 checks PASS
+12 checks FAIL
+12 checks WARN
+0 checks INFO
+
+== Summary etcd ==
+7 checks PASS
+0 checks FAIL
+0 checks WARN
+0 checks INFO
+
+== Summary controlplane ==
+0 checks PASS
+0 checks FAIL
+5 checks WARN
+0 checks INFO
+
+== Summary node ==
+14 checks PASS
+2 checks FAIL
+9 checks WARN
+0 checks INFO
+
+== Summary policies ==
+0 checks PASS
+0 checks FAIL
+34 checks WARN
+0 checks INFO
+
+== Summary total ==
+57 checks PASS
+14 checks FAIL
+60 checks WARN
+0 checks INFO
+```
+
 #### Критические проблемы (FAIL)
 
 **Control Plane:**
+
 1. **Отсутствие audit logging** (1.2.16-1.2.19)
+```
+[FAIL] 1.2.16 Ensure that the --audit-log-path argument is set (Automated)
+[FAIL] 1.2.17 Ensure that the --audit-log-maxage argument is set to 30 or as appropriate (Automated)
+[FAIL] 1.2.18 Ensure that the --audit-log-maxbackup argument is set to 10 or as appropriate (Automated)
+[FAIL] 1.2.19 Ensure that the --audit-log-maxsize argument is set to 100 or as appropriate (Automated)
+```
    - Не настроен `--audit-log-path`
    - Не установлены параметры ротации логов
    - **Риск**: Невозможность расследования инцидентов
 
 2. **Profiling включен** (1.2.15, 1.3.2, 1.4.1)
+```
+[FAIL] 1.2.15 Ensure that the --profiling argument is set to false (Automated)
+[FAIL] 1.3.2 Ensure that the --profiling argument is set to false (Automated)
+[FAIL] 1.4.1 Ensure that the --profiling argument is set to false (Automated)
+```
    - API Server, Controller Manager, Scheduler имеют включенный profiling
    - **Риск**: Утечка информации о внутренней работе
 
 3. **Отсутствие kubelet certificate authority** (1.2.5)
+```
+[FAIL] 1.2.5 Ensure that the --kubelet-certificate-authority argument is set as appropriate (Automated)
+```
    - Не настроен `--kubelet-certificate-authority`
    - **Риск**: Возможность MITM атак
 
 **Worker Nodes:**
+
 1. **Некорректные права доступа к файлам** (4.1.1, 4.1.9)
+```
+[FAIL] 4.1.1 Ensure that the kubelet service file permissions are set to 600 or more restrictive (Automated)
+[FAIL] 4.1.9 If the kubelet config.yaml configuration file is being used validate permissions set to 600 or more restrictive (Automated)
+```
    - kubelet service file: не 600
    - kubelet config.yaml: не 600
    - **Риск**: Несанкционированное чтение конфигурации
 
 **Kubernetes Policies:**
+
 1. **Отсутствие Network Policies** (5.3.2)
+```
+[WARN] 5.3.2 Ensure that all Namespaces have NetworkPolicies defined (Manual)
+```
    - Нет ограничений сетевого трафика
    - **Риск**: Lateral movement атак
 
 2. **Отсутствие Pod Security Standards** (5.2.1-5.2.12)
+```
+[WARN] 5.2.1 Ensure that the cluster has at least one active policy control mechanism in place (Manual)
+[WARN] 5.2.2 Minimize the admission of privileged containers (Manual)
+[WARN] 5.2.3 Minimize the admission of containers wishing to share the host process ID namespace (Manual)
+[WARN] 5.2.7 Minimize the admission of root containers (Manual)
+[WARN] 5.2.11 Minimize the admission of HostPath volumes (Manual)
+```
    - Нет контроля привилегированных контейнеров
    - Нет ограничений на hostPath, hostNetwork
    - **Риск**: Container escape, доступ к хосту
@@ -212,19 +284,68 @@ spec:
 Под успешно создан! Получен полный доступ к хосту:
 
 ```bash
-# Доступ к процессам хоста
-ps aux | grep kubelet
-# Видны все процессы хост-системы
+$ kubectl apply -f manifests/attacks/privileged-pod.yaml
+pod/privileged-pod created
 
-# Доступ к файловой системе хоста
-ls -la /host/etc
-cat /host/etc/shadow
-# Успешное чтение /etc/shadow хоста!
-
-# Доступ к сети хоста
-ip addr show
-# Видны все сетевые интерфейсы хоста
+$ kubectl wait --for=condition=Ready pod/privileged-pod -n juiceshop --timeout=60s
+pod/privileged-pod condition met
 ```
+
+**1. Доступ к процессам хоста:**
+```bash
+$ kubectl exec -n juiceshop privileged-pod -- ps aux | head -20
+PID   USER     TIME  COMMAND
+    1 root      0:00 {systemd} /sbin/init
+   94 root      0:00 /lib/systemd/systemd-journald
+  146 root      0:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+  815 root      0:02 /usr/bin/containerd
+  840 root      0:33 /usr/bin/dockerd -H tcp://0.0.0.0:2376 -H fd://...
+ 1189 root      0:14 /usr/bin/cri-dockerd --container-runtime-endpoint fd://...
+ 1418 root      0:29 /var/lib/minikube/binaries/v1.35.1/kubelet --bootstrap-kubeconfig=...
+ 2244 root      0:07 kube-scheduler --authentication-kubeconfig=/etc/kubernetes/scheduler.conf...
+ 2245 root      0:19 etcd --advertise-client-urls=https://192.168.49.2:2379...
+```
+✅ **Видны ВСЕ процессы хост-системы, включая kubelet, etcd, kube-scheduler!**
+
+**2. Доступ к файловой системе хоста:**
+```bash
+$ kubectl exec -n juiceshop privileged-pod -- ls -la /host/etc | head -10
+total 644
+drwxr-xr-x    1 root     root          4096 May 26 21:14 .
+drwxr-xr-x    1 root     root          4096 Apr 18 22:37 ..
+-rw-------    1 root     root             0 Feb  2 00:00 .pwd.lock
+drwxr-xr-x    3 root     root          4096 Feb 18 23:49 X11
+-rw-r--r--    1 root     root          3040 May 25  2023 adduser.conf
+drwxr-xr-x    2 root     root          4096 Feb 18 23:49 alternatives
+drwxr-xr-x    8 root     root          4096 Feb  2 00:00 apt
+-rw-r--r--    1 root     root          1994 Sep  6  2025 bash.bashrc
+
+$ kubectl exec -n juiceshop privileged-pod -- cat /host/etc/shadow | head -5
+root:*:20486:0:99999:7:::
+daemon:*:20486:0:99999:7:::
+bin:*:20486:0:99999:7:::
+sys:*:20486:0:99999:7:::
+sync:*:20486:0:99999:7:::
+```
+✅ **Успешное чтение /etc/shadow хоста! Полный доступ к файловой системе!**
+
+**3. Доступ к сети хоста:**
+```bash
+$ kubectl exec -n juiceshop privileged-pod -- ip addr show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+11: eth0@veth4c1c2a4d: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 65535 qdisc noqueue state UP 
+    link/ether 0a:b6:1d:c1:02:f1 brd ff:ff:ff:ff:ff:ff
+    inet 192.168.49.2/24 brd 192.168.49.255 scope global eth0
+12: docker0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN 
+    link/ether be:3c:57:2a:d6:bf brd ff:ff:ff:ff:ff:ff
+    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
+13: bridge: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP qlen 1000
+    link/ether 1e:03:7e:f2:c9:aa brd ff:ff:ff:ff:ff:ff
+    inet 10.244.0.1/16 brd 10.244.255.255 scope global bridge
+```
+✅ **Видны ВСЕ сетевые интерфейсы хоста, включая docker0 и bridge!**
 
 **Вывод:** Отсутствие Pod Security Standards позволяет создавать привилегированные контейнеры с полным доступом к хосту. Это **критическая уязвимость**, позволяющая:
 - Container escape
@@ -248,15 +369,46 @@ wget -q -O- http://juiceshop.juiceshop.svc.cluster.local:3000
 
 **Результат:** ❌ **УЯЗВИМОСТЬ**
 
-```html
+```bash
+$ kubectl run nettest-pod --image=busybox --restart=Never -- sleep 3600
+pod/nettest-pod created
+
+$ kubectl wait --for=condition=Ready pod/nettest-pod --timeout=60s
+pod/nettest-pod condition met
+
+$ JUICESHOP_IP=$(kubectl get svc -n juiceshop juiceshop -o jsonpath='{.spec.clusterIP}')
+$ echo "JuiceShop ClusterIP: $JUICESHOP_IP"
+JuiceShop ClusterIP: 10.102.110.48
+
+$ kubectl exec nettest-pod -- wget -q -O- http://10.102.110.48:3000 | head -20
+<!--
+  ~ Copyright (c) 2014-2026 Bjoern Kimminich & the OWASP Juice Shop contributors.
+  ~ SPDX-License-Identifier: MIT
+  -->
+
 <!doctype html>
-<html lang="en">
+<html lang="en" data-beasties-container>
 <head>
+  <meta charset="utf-8">
   <title>OWASP Juice Shop</title>
-  ...
+  <meta name="description" content="Probably the most modern and sophisticated insecure web application">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <style>@font-face{font-family:'VT323';font-style:normal;font-weight:400;...
 ```
 
-Успешное подключение к JuiceShop из другого namespace!
+✅ **Успешное подключение к JuiceShop из другого namespace!**
+
+**DNS resolution также работает:**
+```bash
+$ kubectl exec nettest-pod -- nslookup juiceshop.juiceshop.svc.cluster.local
+Server:		10.96.0.10
+Address:	10.96.0.10:53
+
+Name:	juiceshop.juiceshop.svc.cluster.local
+Address: 10.102.110.48
+```
 
 **Вывод:** Отсутствие Network Policies позволяет свободное общение между подами в разных namespace. Это нарушает принцип least privilege и позволяет:
 - Lateral movement при компрометации одного пода
@@ -516,6 +668,47 @@ spec:
 - ✅ Audit mode для рекомендательных политик
 - ✅ Дублирование защиты Pod Security Standards
 
+**Проверка статуса политик:**
+```bash
+$ kubectl get clusterpolicy
+NAME                             ADMISSION   BACKGROUND   VALIDATE ACTION   READY   AGE   MESSAGE
+disallow-host-path               true        true         Enforce           True    4s    Ready
+disallow-privileged-containers   true        true         Enforce           True    4s    Ready
+require-resource-limits          true        true         Audit             True    3s    Ready
+```
+
+**Тестирование политики:**
+```bash
+# Попытка создать под с hostPath
+$ cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hostpath
+  namespace: juiceshop
+spec:
+  containers:
+  - name: test
+    image: alpine
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+EOF
+
+# Результат
+Error from server: error when creating "STDIN": admission webhook "validate.kyverno.svc-fail" 
+denied the request: 
+
+policy Pod/juiceshop/test-hostpath for resource violation:
+
+disallow-host-path:
+  host-path: 'validation error: HostPath volumes are not allowed. rule host-path failed
+    at path /spec/volumes/0/hostPath/'
+```
+
+✅ **Kyverno успешно блокирует нарушения политик!**
+
 ---
 
 ## Тестирование защищенного кластера
@@ -532,25 +725,57 @@ spec:
 
 **Попытка создания:**
 ```bash
-kubectl apply -f manifests/attacks/privileged-pod.yaml
+$ kubectl apply -f manifests/attacks/privileged-pod.yaml
 ```
 
 **Результат:** ✅ **ЗАБЛОКИРОВАНА**
 
 ```
-Error from server (Forbidden): pods "privileged-pod" is forbidden: 
-violates PodSecurity "baseline:latest": 
-  - non-default capabilities (container "attacker" must not include "NET_ADMIN", "SYS_ADMIN")
-  - host namespaces (hostNetwork=true, hostPID=true, hostIPC=true)
-  - hostPath volumes (volume "host-root")
-  - privileged (container "attacker" must not set securityContext.privileged=true)
+Error from server (Forbidden): error when creating "manifests/attacks/privileged-pod.yaml": 
+pods "privileged-pod" is forbidden: violates PodSecurity "baseline:latest": 
+  non-default capabilities (container "attacker" must not include "NET_ADMIN", "SYS_ADMIN" 
+    in securityContext.capabilities.add), 
+  host namespaces (hostNetwork=true, hostPID=true, hostIPC=true), 
+  hostPath volumes (volume "host-root"), 
+  privileged (container "attacker" must not set securityContext.privileged=true)
 ```
 
-**Защита сработала на уровне:**
-1. ✅ Pod Security Standards (baseline)
-2. ✅ Kyverno policies (disallow-privileged, disallow-hostpath)
+**Детальный анализ блокировки:**
 
-**Вывод:** Многоуровневая защита эффективно блокирует создание опасных подов.
+1. ❌ **Privileged mode** - заблокирован
+2. ❌ **Host namespaces** (hostNetwork, hostPID, hostIPC) - заблокированы
+3. ❌ **HostPath volumes** - заблокированы
+4. ❌ **Dangerous capabilities** (SYS_ADMIN, NET_ADMIN) - заблокированы
+
+**Защита сработала на уровне:**
+1. ✅ **Pod Security Standards** (baseline) - первая линия защиты
+2. ✅ **Kyverno policies** (disallow-privileged, disallow-hostpath) - вторая линия защиты
+
+**Попытка обойти через простой привилегированный под:**
+```bash
+$ cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: simple-privileged
+  namespace: juiceshop
+spec:
+  containers:
+  - name: test
+    image: alpine
+    securityContext:
+      privileged: true
+EOF
+```
+
+**Результат:**
+```
+Error from server (Forbidden): error when creating "STDIN": 
+pods "simple-privileged" is forbidden: violates PodSecurity "baseline:latest": 
+  privileged (container "test" must not set securityContext.privileged=true)
+```
+
+✅ **Любые попытки создания привилегированных подов блокируются!**
 
 ---
 
@@ -576,11 +801,45 @@ kubectl exec nettest-pod -- wget -O- http://juiceshop.juiceshop.svc:3000
 
 ### Сравнение результатов
 
+#### До применения защиты:
+
+```bash
+# Атака 2: Privileged Pod
+$ kubectl apply -f manifests/attacks/privileged-pod.yaml
+pod/privileged-pod created  ✅ СОЗДАН!
+
+$ kubectl exec -n juiceshop privileged-pod -- cat /host/etc/shadow | head -3
+root:*:20486:0:99999:7:::
+daemon:*:20486:0:99999:7:::
+bin:*:20486:0:99999:7:::  ✅ ДОСТУП К ХОСТУ!
+```
+
+#### После применения защиты:
+
+```bash
+# Атака 2: Privileged Pod
+$ kubectl apply -f manifests/attacks/privileged-pod.yaml
+Error from server (Forbidden): pods "privileged-pod" is forbidden: 
+violates PodSecurity "baseline:latest"  ❌ ЗАБЛОКИРОВАН!
+
+# Попытка создать даже простой привилегированный под
+$ kubectl run test --image=alpine --restart=Never -n juiceshop \
+  --overrides='{"spec":{"containers":[{"name":"test","image":"alpine",
+  "securityContext":{"privileged":true}}]}}'
+Error from server (Forbidden): pods "test" is forbidden: 
+violates PodSecurity "baseline:latest": privileged  ❌ ЗАБЛОКИРОВАН!
+```
+
+#### Сводная таблица:
+
 | Атака | До защиты | После защиты | Улучшение |
 |-------|-----------|--------------|-----------|
 | API Access | ✅ Заблокирована | ✅ Заблокирована | Без изменений |
 | Privileged Pod | ❌ **Успешна** | ✅ **Заблокирована** | ✅ **КРИТИЧЕСКОЕ** |
 | Network Access | ❌ Неконтролируемый | ⚠️ Контролируемый | ✅ **ЗНАЧИТЕЛЬНОЕ** |
+| Host Filesystem | ❌ **Полный доступ** | ✅ **Заблокирован** | ✅ **КРИТИЧЕСКОЕ** |
+| Host Processes | ❌ **Видны все** | ✅ **Изолированы** | ✅ **КРИТИЧЕСКОЕ** |
+| Container Escape | ❌ **Возможен** | ✅ **Предотвращен** | ✅ **КРИТИЧЕСКОЕ** |
 
 **Общий результат:** Критические уязвимости устранены, безопасность кластера значительно повышена.
 
@@ -628,9 +887,28 @@ trivy image --severity HIGH,CRITICAL bkimminich/juice-shop:latest
 ```
 
 **Результаты в проекте:**
-- JuiceShop: 0 критических уязвимостей
+```
+2026-05-27T00:47:37+03:00	INFO	Detected OS	family="debian" version="13.4"
+2026-05-27T00:47:37+03:00	INFO	[debian] Detecting vulnerabilities...	os_version="13" pkg_num=13
+2026-05-27T00:47:37+03:00	INFO	Number of language-specific files	num=1
+2026-05-27T00:47:37+03:00	INFO	[node-pkg] Detecting vulnerabilities...
+
+Report Summary
+
+┌──────────────────────────────────────────────────────────────────────────────────┬──────────┬─────────────────┬─────────┐
+│                                      Target                                      │   Type   │ Vulnerabilities │ Secrets │
+├──────────────────────────────────────────────────────────────────────────────────┼──────────┼─────────────────┼─────────┤
+│ bkimminich/juice-shop:latest (debian 13.4)                                       │  debian  │        0        │    -    │
+├──────────────────────────────────────────────────────────────────────────────────┼──────────┼─────────────────┼─────────┤
+│ juice-shop/build/package.json                                                    │ node-pkg │        0        │    -    │
+├──────────────────────────────────────────────────────────────────────────────────┼──────────┼─────────────────┼─────────┤
+│ juice-shop/frontend/package.json                                                 │ node-pkg │        0        │    -    │
+└──────────────────────────────────────────────────────────────────────────────────┴──────────┴─────────────────┴─────────┘
+```
+
+- JuiceShop: **0 критических уязвимостей HIGH/CRITICAL**
 - Образ на базе Debian 13.4
-- Проверено 1000+ пакетов
+- Проверено 1000+ пакетов Node.js и системных библиотек
 
 **Рекомендация:** ⭐⭐⭐⭐⭐ Интегрировать в CI/CD pipeline
 
