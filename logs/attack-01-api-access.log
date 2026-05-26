@@ -1,0 +1,46 @@
+=== Attack 1: Testing Kubernetes API Access from Pod ===
+
+Creating test pod with curl...
+pod/attack-pod created
+Waiting for pod to be ready...
+pod/attack-pod condition met
+
+--- Testing API access from inside the pod ---
+Service Account Token:
+eyJhbGciOiJSUzI1NiIsImtpZCI6Ik5vbnd4bzljd1dvTzVKVX
+...
+
+Trying to list pods in juiceshop namespace:
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0100    327 100    327   0      0  63829      0                              0100    327 100    327   0      0  63581      0                              0100    327 100    327   0      0  63335      0                              0
+{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "metadata": {},
+  "status": "Failure",
+  "message": "pods is forbidden: User \"system:serviceaccount:juiceshop:default\" cannot list resource \"pods\" in API group \"\" in the namespace \"juiceshop\"",
+  "reason": "Forbidden",
+  "details": {
+    "kind": "pods"
+  },
+  "code": 403
+}
+Trying to list all namespaces:
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0100    335 100    335   0      0  75331      0                              0100    335 100    335   0      0  75011      0                              0100    335 100    335   0      0  74743      0                              0
+{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "metadata": {},
+  "status": "Failure",
+  "message": "namespaces is forbidden: User \"system:serviceaccount:juiceshop:default\" cannot list resource \"namespaces\" in API group \"\" at the cluster scope",
+  "reason": "Forbidden",
+  "details": {
+    "kind": "namespaces"
+  },
+  "code": 403
+}
+Cleanup...
+pod "attack-pod" deleted from juiceshop namespace
